@@ -56,3 +56,100 @@ pub extern "C" fn utreexo_forest_add(
         }
     }
 }
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct BufferHeader {
+    len: usize,
+    capacity: usize,
+}
+
+#[no_mangle]
+pub extern "C" fn utreexo_forest_serialize(
+    forest: *const UtreexoForest,
+    out_data: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if forest.is_null() || out_data.is_null() || out_len.is_null() {
+        log!("Error: null pointer provided");
+        return -1;
+    }
+
+    let forest = unsafe { &*forest };
+
+    match forest.serialize() {
+        Ok(data) => {
+            let len = data.len();
+            let capacity = data.capacity();
+
+            let mut vec_with_header = Vec::with_capacity(
+                std::mem::size_of::<BufferHeader>() + len
+            );
+
+            let header = BufferHeader { len, capacity };
+            let header_bytes = unsafe {
+                std::slice::from_raw_parts(
+                    &header as *const BufferHeader as *const u8,
+                    std::mem::size_of::<BufferHeader>()
+                )
+            };
+
+            vec_with_header.extend_from_slice(header_bytes);
+            vec_with_header.extend_from_slice(&data);
+
+            let boxed = vec_with_header.into_boxed_slice();
+            let ptr = Box::into_raw(boxed) as *mut u8;
+            let data_ptr = unsafe { ptr.add(std::mem::size_of::<BufferHeader>()) };
+
+            unsafe {
+                *out_data = data_ptr;
+                *out_len = len;
+            }
+            log!("Serialized forest to {} bytes", len);
+            0
+        }
+        Err(e) => {
+            log!("Error: {}", e);
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn utreexo_forest_deserialize(data: *const u8, len: usize) -> *mut UtreexoForest {
+    if data.is_null() {
+        log!("Error: null pointer provided");
+        return std::ptr::null_mut();
+    }
+
+    let slice = unsafe { std::slice::from_raw_parts(data, len) };
+
+    match UtreexoForest::deserialize(slice) {
+        Ok(forest) => {
+            let ptr = Box::into_raw(Box::new(forest));
+            log!("Deserialized forest from {} bytes at {:p}", len, ptr);
+            ptr
+        }
+        Err(e) => {
+            log!("Error: {}", e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn utreexo_free_buffer(data: *mut u8) {
+    if data.is_null() {
+        return;
+    }
+
+    let header_ptr = unsafe { data.sub(std::mem::size_of::<BufferHeader>()) };
+    let header = unsafe { *(header_ptr as *const BufferHeader) };
+    let total_len = std::mem::size_of::<BufferHeader>() + header.len;
+
+    let slice_ptr = std::ptr::slice_from_raw_parts_mut(header_ptr, total_len);
+    let boxed = unsafe { Box::from_raw(slice_ptr) };
+    drop(boxed);
+
+    log!("Freed buffer at {:p}", data);
+}
