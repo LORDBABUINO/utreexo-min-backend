@@ -25,29 +25,49 @@ pub extern "C" fn utreexo_forest_free(forest: *mut UtreexoForest) {
 }
 
 #[no_mangle]
-pub extern "C" fn utreexo_forest_add(
+pub extern "C" fn utreexo_forest_modify(
     forest: *mut UtreexoForest,
-    hashes: *const u8,
-    num_hashes: usize,
+    add_hashes: *const u8,
+    num_add: usize,
+    del_hashes: *const u8,
+    num_del: usize,
 ) -> i32 {
-    if forest.is_null() || hashes.is_null() {
+    if forest.is_null() {
         log!("Error: null pointer provided");
         return -1;
     }
 
     let forest = unsafe { &mut *forest };
-    let hashes_slice = unsafe { std::slice::from_raw_parts(hashes, num_hashes * 32) };
 
-    let mut hash_vec = Vec::with_capacity(num_hashes);
-    for i in 0..num_hashes {
-        let mut hash = [0u8; 32];
-        hash.copy_from_slice(&hashes_slice[i * 32..(i + 1) * 32]);
-        hash_vec.push(hash);
-    }
+    let add_vec = if !add_hashes.is_null() && num_add > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(add_hashes, num_add * 32) };
+        (0..num_add)
+            .map(|i| {
+                let mut hash = [0u8; 32];
+                hash.copy_from_slice(&slice[i * 32..(i + 1) * 32]);
+                hash
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
-    match forest.add(&hash_vec) {
+    let del_vec = if !del_hashes.is_null() && num_del > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(del_hashes, num_del * 32) };
+        (0..num_del)
+            .map(|i| {
+                let mut hash = [0u8; 32];
+                hash.copy_from_slice(&slice[i * 32..(i + 1) * 32]);
+                hash
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    match forest.modify(&add_vec, &del_vec) {
         Ok(_) => {
-            log!("Added {} UTXO(s) to forest", num_hashes);
+            log!("Modified forest: +{} -{} UTXOs", num_add, num_del);
             0
         }
         Err(e) => {

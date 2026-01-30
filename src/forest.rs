@@ -12,10 +12,10 @@ impl UtreexoForest {
         }
     }
 
-    pub fn add(&mut self, hashes: &[[u8; 32]]) -> Result<(), String> {
-        let elements: Vec<BitcoinNodeHash> =
-            hashes.iter().map(|h| BitcoinNodeHash::from(*h)).collect();
-        self.forest.modify(&elements, &[])
+    pub fn modify(&mut self, add: &[[u8; 32]], del: &[[u8; 32]]) -> Result<(), String> {
+        let add_elements: Vec<BitcoinNodeHash> = add.iter().map(|h| BitcoinNodeHash::from(*h)).collect();
+        let del_elements: Vec<BitcoinNodeHash> = del.iter().map(|h| BitcoinNodeHash::from(*h)).collect();
+        self.forest.modify(&add_elements, &del_elements)
     }
 
     pub fn serialize(&self) -> Result<Vec<u8>, String> {
