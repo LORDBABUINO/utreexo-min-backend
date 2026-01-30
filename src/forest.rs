@@ -32,6 +32,19 @@ impl UtreexoForest {
             .map_err(|e| format!("Deserialization failed: {}", e))?;
         Ok(Self { forest })
     }
+
+    pub fn prove(&self, targets: &[[u8; 32]]) -> Result<Vec<u8>, String> {
+        let target_hashes: Vec<BitcoinNodeHash> =
+            targets.iter().map(|h| BitcoinNodeHash::from(*h)).collect();
+
+        let proof = self.forest.prove(&target_hashes)?;
+
+        let mut buffer = Vec::new();
+        proof
+            .serialize(&mut buffer)
+            .map_err(|e| format!("Proof serialization failed: {}", e))?;
+        Ok(buffer)
+    }
 }
 
 impl Default for UtreexoForest {

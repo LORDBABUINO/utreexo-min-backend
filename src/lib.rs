@@ -84,15 +84,20 @@ struct BufferHeader {
     capacity: usize,
 }
 
+#[repr(C)]
+pub struct Buffer {
+    pub data: *mut u8,
+    pub len: usize,
+}
+
 #[no_mangle]
-pub extern "C" fn utreexo_forest_serialize(
-    forest: *const UtreexoForest,
-    out_data: *mut *mut u8,
-    out_len: *mut usize,
-) -> i32 {
-    if forest.is_null() || out_data.is_null() || out_len.is_null() {
+pub extern "C" fn utreexo_forest_serialize(forest: *const UtreexoForest) -> Buffer {
+    if forest.is_null() {
         log!("Error: null pointer provided");
-        return -1;
+        return Buffer {
+            data: std::ptr::null_mut(),
+            len: 0,
+        };
     }
 
     let forest = unsafe { &*forest };
@@ -102,15 +107,14 @@ pub extern "C" fn utreexo_forest_serialize(
             let len = data.len();
             let capacity = data.capacity();
 
-            let mut vec_with_header = Vec::with_capacity(
-                std::mem::size_of::<BufferHeader>() + len
-            );
+            let mut vec_with_header =
+                Vec::with_capacity(std::mem::size_of::<BufferHeader>() + len);
 
             let header = BufferHeader { len, capacity };
             let header_bytes = unsafe {
                 std::slice::from_raw_parts(
                     &header as *const BufferHeader as *const u8,
-                    std::mem::size_of::<BufferHeader>()
+                    std::mem::size_of::<BufferHeader>(),
                 )
             };
 
@@ -121,16 +125,18 @@ pub extern "C" fn utreexo_forest_serialize(
             let ptr = Box::into_raw(boxed) as *mut u8;
             let data_ptr = unsafe { ptr.add(std::mem::size_of::<BufferHeader>()) };
 
-            unsafe {
-                *out_data = data_ptr;
-                *out_len = len;
-            }
             log!("Serialized forest to {} bytes", len);
-            0
+            Buffer {
+                data: data_ptr,
+                len,
+            }
         }
         Err(e) => {
             log!("Error: {}", e);
-            -1
+            Buffer {
+                data: std::ptr::null_mut(),
+                len: 0,
+            }
         }
     }
 }
@@ -153,6 +159,78 @@ pub extern "C" fn utreexo_forest_deserialize(data: *const u8, len: usize) -> *mu
         Err(e) => {
             log!("Error: {}", e);
             std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn utreexo_forest_prove(
+    forest: *const UtreexoForest,
+    target_hashes: *const u8,
+    num_targets: usize,
+) -> Buffer {
+    if forest.is_null() || target_hashes.is_null() {
+        log!("Error: null pointer provided");
+        return Buffer {
+            data: std::ptr::null_mut(),
+            len: 0,
+        };
+    }
+
+    let forest = unsafe { &*forest };
+
+    let targets: Vec<[u8; 32]> = if num_targets > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(target_hashes, num_targets * 32) };
+        (0..num_targets)
+            .map(|i| {
+                let mut hash = [0u8; 32];
+                hash.copy_from_slice(&slice[i * 32..(i + 1) * 32]);
+                hash
+            })
+            .collect()
+    } else {
+        log!("Error: no targets provided");
+        return Buffer {
+            data: std::ptr::null_mut(),
+            len: 0,
+        };
+    };
+
+    match forest.prove(&targets) {
+        Ok(proof_data) => {
+            let len = proof_data.len();
+            let capacity = proof_data.capacity();
+
+            let mut vec_with_header =
+                Vec::with_capacity(std::mem::size_of::<BufferHeader>() + len);
+
+            let header = BufferHeader { len, capacity };
+            let header_bytes = unsafe {
+                std::slice::from_raw_parts(
+                    &header as *const BufferHeader as *const u8,
+                    std::mem::size_of::<BufferHeader>(),
+                )
+            };
+
+            vec_with_header.extend_from_slice(header_bytes);
+            vec_with_header.extend_from_slice(&proof_data);
+
+            let boxed = vec_with_header.into_boxed_slice();
+            let ptr = Box::into_raw(boxed) as *mut u8;
+            let data_ptr = unsafe { ptr.add(std::mem::size_of::<BufferHeader>()) };
+
+            log!("Generated proof for {} targets, {} bytes", num_targets, len);
+            Buffer {
+                data: data_ptr,
+                len,
+            }
+        }
+        Err(e) => {
+            log!("Error: {}", e);
+            Buffer {
+                data: std::ptr::null_mut(),
+                len: 0,
+            }
         }
     }
 }
